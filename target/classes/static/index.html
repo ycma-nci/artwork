@@ -29,6 +29,9 @@
     </div>
 
     <div class="grid" id="workGrid"></div>
+    <div class="load-more-wrap" id="loadMoreWrap" style="display:none">
+      <button class="btn btn-load-more" id="loadMoreBtn">更多</button>
+    </div>
     <div class="empty-state" id="emptyState" style="display:none">
       <div class="icon">🎨</div>
       <p id="emptyMsg">暂无公开作品</p>
@@ -86,35 +89,68 @@
     // =============================================
     // Works grid
     // =============================================
+    let allWorks = [];
+    let showAll = false;
+    const MAX_INITIAL = 8;
+
+    function renderWorks(works) {
+      const grid = document.getElementById('workGrid');
+      grid.innerHTML = works.map(w => `
+        <a href="/work-detail.html?id=${w.workId}" class="card" style="text-decoration:none;color:inherit">
+          <img class="card-img" src="${w.content || ''}" alt="${w.title}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22260%22 height=%22200%22><rect fill=%22%23f5f5f5%22 width=%22260%22 height=%22200%22/><text x=%22130%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23ccc%22 font-size=%2216%22>无预览</text></svg>'">
+          <div class="card-body">
+            <div class="card-title">${w.title}</div>
+            ${w.description ? `<div class="card-desc">${w.description}</div>` : ''}
+            <div class="card-meta">${new Date(w.createdAt).toLocaleDateString()}</div>
+          </div>
+        </a>
+      `).join('');
+    }
+
     async function loadWorks(keyword) {
       try {
         const res = await api.searchWorks(keyword || '');
-        const works = res.data;
+        allWorks = res.data || [];
         const grid = document.getElementById('workGrid');
         const empty = document.getElementById('emptyState');
+        const loadMoreWrap = document.getElementById('loadMoreWrap');
+        const loadMoreBtn = document.getElementById('loadMoreBtn');
 
-        if (!works || works.length === 0) {
+        if (allWorks.length === 0) {
           grid.innerHTML = '';
           empty.style.display = 'block';
+          loadMoreWrap.style.display = 'none';
           document.getElementById('emptyMsg').textContent = keyword ? '未找到匹配的作品' : '暂无公开作品';
           return;
         }
         empty.style.display = 'none';
+        showAll = false;
 
-        grid.innerHTML = works.map(w => `
-          <a href="/work-detail.html?id=${w.workId}" class="card" style="text-decoration:none;color:inherit">
-            <img class="card-img" src="${w.content || ''}" alt="${w.title}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22260%22 height=%22200%22><rect fill=%22%23f5f5f5%22 width=%22260%22 height=%22200%22/><text x=%22130%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23ccc%22 font-size=%2216%22>无预览</text></svg>'">
-            <div class="card-body">
-              <div class="card-title">${w.title}</div>
-              ${w.description ? `<div class="card-desc">${w.description}</div>` : ''}
-              <div class="card-meta">${new Date(w.createdAt).toLocaleDateString()}</div>
-            </div>
-          </a>
-        `).join('');
+        renderWorks(allWorks.slice(0, MAX_INITIAL));
+
+        if (allWorks.length > MAX_INITIAL) {
+          loadMoreWrap.style.display = 'block';
+          loadMoreBtn.textContent = `更多（${allWorks.length}）`;
+        } else {
+          loadMoreWrap.style.display = 'none';
+        }
       } catch (err) {
         document.getElementById('workGrid').innerHTML = `<div class="empty-state" style="display:block"><p>${err.message}</p></div>`;
       }
     }
+
+    document.getElementById('loadMoreBtn').addEventListener('click', function() {
+      const loadMoreBtn = document.getElementById('loadMoreBtn');
+      if (!showAll) {
+        showAll = true;
+        renderWorks(allWorks);
+        loadMoreBtn.textContent = '收起';
+      } else {
+        showAll = false;
+        renderWorks(allWorks.slice(0, MAX_INITIAL));
+        loadMoreBtn.textContent = `更多（${allWorks.length}）`;
+      }
+    });
 
     function search() {
       const keyword = document.getElementById('searchInput').value.trim();
@@ -124,5 +160,6 @@
     initCarousel();
     loadWorks();
   </script>
+  <div id="footer-placeholder"></div>
 </body>
 </html>

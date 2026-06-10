@@ -18,6 +18,9 @@
     <div id="loginAlert" class="alert alert-error" style="display:none">请先<a href="/login.html" style="color:#1a73e8">登录</a>后查看</div>
 
     <div class="grid" id="workGrid"></div>
+    <div class="load-more-wrap" id="loadMoreWrap" style="display:none">
+      <button class="btn btn-load-more" id="loadMoreBtn">更多</button>
+    </div>
     <div class="empty-state" id="emptyState" style="display:none">
       <div class="icon">🎨</div>
       <p>还没有创作过作品，快去画板创作吧！</p>
@@ -27,6 +30,10 @@
   <script src="/js/auth.js"></script>
   <script src="/js/api.js"></script>
   <script>
+    let allWorks = [];
+    let showAll = false;
+    const MAX_INITIAL = 8;
+
     if (!isLoggedIn()) {
       document.getElementById('loginAlert').style.display = 'block';
     } else {
@@ -36,37 +43,66 @@
     async function loadMyWorks() {
       try {
         const res = await api.getMyWorks();
-        const works = res.data;
+        allWorks = res.data || [];
         const grid = document.getElementById('workGrid');
         const empty = document.getElementById('emptyState');
+        const loadMoreWrap = document.getElementById('loadMoreWrap');
+        const loadMoreBtn = document.getElementById('loadMoreBtn');
 
-        if (!works || works.length === 0) {
+        if (allWorks.length === 0) {
           grid.innerHTML = '';
           empty.style.display = 'block';
+          loadMoreWrap.style.display = 'none';
           return;
         }
         empty.style.display = 'none';
+        showAll = false;
 
-        grid.innerHTML = works.map(w => `
-          <div class="card">
-            <a href="/work-detail.html?id=${w.workId}">
-              <img class="card-img" src="${w.content || ''}" alt="${w.title}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22260%22 height=%22200%22><rect fill=%22%23f5f5f5%22 width=%22260%22 height=%22200%22/><text x=%22130%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23ccc%22 font-size=%2216%22>无预览</text></svg>'">
-            </a>
-            <div class="card-body">
-              <div class="card-title">${w.title}</div>
-              ${w.description ? `<div class="card-desc">${w.description}</div>` : ''}
-              <div class="card-meta" style="margin-bottom:8px">
-                <span class="tag ${w.publishScope === 'public' ? 'tag-public' : 'tag-private'}">${w.publishScope === 'public' ? '公开' : '私密'}</span>
-                <span style="margin-left:8px">${new Date(w.createdAt).toLocaleDateString()}</span>
-              </div>
-              <button class="btn btn-danger btn-sm" onclick="deleteWork(${w.workId})">删除</button>
-            </div>
-          </div>
-        `).join('');
+        renderWorks(allWorks.slice(0, MAX_INITIAL));
+
+        if (allWorks.length > MAX_INITIAL) {
+          loadMoreWrap.style.display = 'block';
+          loadMoreBtn.textContent = `更多（${allWorks.length}）`;
+        } else {
+          loadMoreWrap.style.display = 'none';
+        }
       } catch (err) {
         document.getElementById('workGrid').innerHTML = `<div class="empty-state" style="display:block"><p>${err.message}</p></div>`;
       }
     }
+
+    function renderWorks(works) {
+      const grid = document.getElementById('workGrid');
+      grid.innerHTML = works.map(w => `
+        <div class="card">
+          <a href="/work-detail.html?id=${w.workId}">
+            <img class="card-img" src="${w.content || ''}" alt="${w.title}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22260%22 height=%22200%22><rect fill=%22%23f5f5f5%22 width=%22260%22 height=%22200%22/><text x=%22130%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23ccc%22 font-size=%2216%22>无预览</text></svg>'">
+          </a>
+          <div class="card-body">
+            <div class="card-title">${w.title}</div>
+            ${w.description ? `<div class="card-desc">${w.description}</div>` : ''}
+            <div class="card-meta" style="margin-bottom:8px">
+              <span class="tag ${w.publishScope === 'public' ? 'tag-public' : 'tag-private'}">${w.publishScope === 'public' ? '公开' : '私密'}</span>
+              <span style="margin-left:8px">${new Date(w.createdAt).toLocaleDateString()}</span>
+            </div>
+            <button class="btn btn-danger btn-sm" onclick="deleteWork(${w.workId})">删除</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    document.getElementById('loadMoreBtn').addEventListener('click', function() {
+      const loadMoreBtn = document.getElementById('loadMoreBtn');
+      if (!showAll) {
+        showAll = true;
+        renderWorks(allWorks);
+        loadMoreBtn.textContent = '收起';
+      } else {
+        showAll = false;
+        renderWorks(allWorks.slice(0, MAX_INITIAL));
+        loadMoreBtn.textContent = `更多（${allWorks.length}）`;
+      }
+    });
 
     async function deleteWork(workId) {
       if (!confirm('确认删除该作品？此操作不可恢复。')) return;
@@ -78,5 +114,6 @@
       }
     }
   </script>
+  <div id="footer-placeholder"></div>
 </body>
 </html>

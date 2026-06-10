@@ -49,4 +49,13 @@ function renderNav() {
   `;
 }
 
-document.addEventListener('DOMContentLoaded', renderNav);
+  function renderFooter() {
+    const el = document.getElementById('footer-placeholder');
+    if (!el) return;
+    el.innerHTML = '<footer class="footer"><div class="footer-inner">&copy; 2026 ArtWork. All rights reserved.</div></footer>';
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    renderNav();
+    renderFooter();
+  });
