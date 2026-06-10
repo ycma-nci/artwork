@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>作品详情 - Artwork</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <nav class="nav" id="nav-placeholder"></nav>
+
+  <div class="container">
+    <div id="loading" style="text-align:center;padding:80px 0;color:#999">加载中...</div>
+
+    <div id="content" style="display:none">
+      <div class="detail-layout">
+        <div class="detail-img">
+          <img id="workImage" src="" alt="作品预览">
+        </div>
+        <div class="detail-info">
+          <h1 id="workTitle"></h1>
+          <p id="workDescription" style="font-size:14px;color:#666;margin:8px 0 12px;line-height:1.5"></p>
+          <div class="meta" id="workMeta"></div>
+
+          <div style="margin:16px 0">
+            <button class="btn btn-primary" id="downloadBtn" style="display:none" onclick="downloadWork()">⬇ 下载为图片</button>
+          </div>
+
+          <div class="rating-section">
+            <h3>作品评分</h3>
+            <div class="avg-score" id="avgScore">-</div>
+            <div id="avgStars" class="stars" style="margin-bottom:16px"></div>
+
+            <div id="ratingArea">
+              <h3 style="font-size:14px;color:#666;font-weight:400">我的评价</h3>
+              <div class="stars" id="myStars">
+                <span class="star" data-score="1">★</span>
+                <span class="star" data-score="2">★</span>
+                <span class="star" data-score="3">★</span>
+                <span class="star" data-score="4">★</span>
+                <span class="star" data-score="5">★</span>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="submitRating()" style="margin-top:12px" id="rateBtn">提交评分</button>
+            </div>
+            <div id="loginForRating" style="display:none;margin-top:16px">
+              <a href="/login.html" class="btn btn-outline btn-sm">登录后评星</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/auth.js"></script>
+  <script src="/js/api.js"></script>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const workId = params.get('id');
+    let myScore = 0;
+
+    if (!workId) {
+      document.getElementById('loading').innerHTML = '<p>缺少作品ID</p>';
+    } else {
+      loadWork();
+    }
+
+    async function loadWork() {
+      try {
+        const res = await api.getWork(workId);
+        const work = res.data;
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('content').style.display = 'block';
+
+        document.getElementById('workTitle').textContent = work.title;
+        document.getElementById('workDescription').textContent = work.description || '暂无说明';
+        document.getElementById('workImage').src = work.content || '';
+        document.getElementById('workImage').onerror = function() {
+          this.src = 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22400%22 height=%22300%22><rect fill=%22%23f5f5f5%22 width=%22400%22 height=%22300%22/><text x=%22200%22 y=%22160%22 text-anchor=%22middle%22 fill=%22%23ccc%22 font-size=%2218%22>无预览</text></svg>';
+        };
+
+        const scopeText = work.publishScope === 'public' ? '公开' : '私密';
+        document.getElementById('workMeta').innerHTML = `
+          <span class="tag ${work.publishScope === 'public' ? 'tag-public' : 'tag-private'}">${scopeText}</span>
+          <span style="margin-left:12px">创建于 ${new Date(work.createdAt).toLocaleString()}</span>
+        `;
+
+        // Download button - only for logged-in users
+        if (isLoggedIn() && work.content) {
+          document.getElementById('downloadBtn').style.display = 'inline-block';
+        }
+
+        // Load average rating
+        loadAverageRating();
+
+        // Rating area
+        if (isLoggedIn()) {
+          document.getElementById('ratingArea').style.display = 'block';
+          document.getElementById('loginForRating').style.display = 'none';
+          loadUserRating();
+        } else {
+          document.getElementById('ratingArea').style.display = 'none';
+          document.getElementById('loginForRating').style.display = 'block';
+        }
+
+      } catch (err) {
+        document.getElementById('loading').innerHTML = '<p style="color:#e74c3c">' + err.message + '</p>';
+      }
+    }
+
+    // ---- Download ----
+    function downloadWork() {
+      const img = document.getElementById('workImage');
+      const title = document.getElementById('workTitle').textContent;
+      const link = document.createElement('a');
+      link.download = title + '_' + workId + '.png';
+      link.href = img.src;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+
+    async function loadAverageRating() {
+      try {
+        const res = await api.getAverageRating(workId);
+        const avg = res.data;
+        document.getElementById('avgScore').textContent = avg > 0 ? avg.toFixed(1) : '暂无评分';
+        renderStars('avgStars', Math.round(avg), 20);
+      } catch (_) {}
+    }
+
+    async function loadUserRating() {
+      const userId = getUserId();
+      if (!userId) return;
+      try {
+        const res = await api.getUserRating(workId, userId);
+        if (res.data) {
+          myScore = res.data;
+          highlightStars(myScore);
+        }
+      } catch (_) {}
+    }
+
+    const starEls = document.querySelectorAll('#myStars .star');
+    starEls.forEach(el => {
+      el.addEventListener('click', () => {
+        myScore = parseInt(el.dataset.score);
+        highlightStars(myScore);
+      });
+      el.addEventListener('mouseenter', () => {
+        const score = parseInt(el.dataset.score);
+        highlightStars(score);
+      });
+      el.addEventListener('mouseleave', () => {
+        highlightStars(myScore);
+      });
+    });
+
+    function highlightStars(score) {
+      starEls.forEach(s => {
+        s.classList.toggle('active', parseInt(s.dataset.score) <= score);
+      });
+    }
+
+    function renderStars(containerId, score, fontSize) {
+      const container = document.getElementById(containerId);
+      let html = '';
+      for (let i = 1; i <= 5; i++) {
+        html += `<span class="star ${i <= score ? 'active' : ''}" style="font-size:${fontSize}px;cursor:default">★</span>`;
+      }
+      container.innerHTML = html;
+    }
+
+    async function submitRating() {
+      if (myScore === 0) { alert('请选择评星'); return; }
+      try {
+        await api.rate(workId, myScore);
+        alert('评分成功！');
+        loadAverageRating();
+      } catch (err) {
+        alert('评分失败: ' + err.message);
+      }
+    }
+  </script>
+</body>
+</html>

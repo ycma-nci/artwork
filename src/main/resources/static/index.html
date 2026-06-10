@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Artwork - 在线绘画平台</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <nav class="nav" id="nav-placeholder"></nav>
+
+  <!-- Carousel -->
+  <div class="carousel" id="carousel">
+    <div class="carousel-inner" id="carouselInner"></div>
+    <button class="carousel-btn carousel-prev" onclick="carouselPrev()">‹</button>
+    <button class="carousel-btn carousel-next" onclick="carouselNext()">›</button>
+    <div class="carousel-dots" id="carouselDots"></div>
+  </div>
+
+  <div class="container">
+    <div class="page-header">
+      <h1>公开作品</h1>
+      <a href="/board.html" class="btn btn-primary">开始创作</a>
+    </div>
+
+    <div class="search-bar">
+      <input type="text" id="searchInput" placeholder="搜索作品标题..." onkeydown="if(event.key==='Enter') search()">
+      <button class="btn btn-primary" onclick="search()">搜索</button>
+    </div>
+
+    <div class="grid" id="workGrid"></div>
+    <div class="empty-state" id="emptyState" style="display:none">
+      <div class="icon">🎨</div>
+      <p id="emptyMsg">暂无公开作品</p>
+    </div>
+  </div>
+
+  <script src="/js/auth.js"></script>
+  <script src="/js/api.js"></script>
+  <script>
+    // =============================================
+    // Carousel
+    // =============================================
+    const CAROUSEL_IMAGES = [
+      '/images/slide1.svg',
+      '/images/slide2.svg',
+      '/images/slide3.svg'
+    ];
+    let carouselIndex = 0;
+    let carouselTimer = null;
+
+    function initCarousel() {
+      const inner = document.getElementById('carouselInner');
+      const dots = document.getElementById('carouselDots');
+      inner.innerHTML = CAROUSEL_IMAGES.map((src, i) =>
+        `<div class="carousel-slide${i === 0 ? ' active' : ''}"><img src="${src}" alt="轮播 ${i+1}"></div>`
+      ).join('');
+      dots.innerHTML = CAROUSEL_IMAGES.map((_, i) =>
+        `<span class="carousel-dot${i === 0 ? ' active' : ''}" onclick="carouselGo(${i})"></span>`
+      ).join('');
+      startAutoPlay();
+    }
+
+    function goToSlide(index) {
+      const slides = document.querySelectorAll('.carousel-slide');
+      const dots = document.querySelectorAll('.carousel-dot');
+      slides.forEach((s, i) => s.classList.toggle('active', i === index));
+      dots.forEach((d, i) => d.classList.toggle('active', i === index));
+      carouselIndex = index;
+    }
+
+    function carouselPrev() { resetAutoPlay(); goToSlide((carouselIndex - 1 + CAROUSEL_IMAGES.length) % CAROUSEL_IMAGES.length); }
+    function carouselNext() { resetAutoPlay(); goToSlide((carouselIndex + 1) % CAROUSEL_IMAGES.length); }
+    function carouselGo(i) { resetAutoPlay(); goToSlide(i); }
+
+    function startAutoPlay() {
+      carouselTimer = setInterval(() => goToSlide((carouselIndex + 1) % CAROUSEL_IMAGES.length), 4000);
+    }
+    function resetAutoPlay() {
+      clearInterval(carouselTimer);
+      startAutoPlay();
+    }
+    document.getElementById('carousel').addEventListener('mouseenter', () => clearInterval(carouselTimer));
+    document.getElementById('carousel').addEventListener('mouseleave', startAutoPlay);
+
+    // =============================================
+    // Works grid
+    // =============================================
+    async function loadWorks(keyword) {
+      try {
+        const res = await api.searchWorks(keyword || '');
+        const works = res.data;
+        const grid = document.getElementById('workGrid');
+        const empty = document.getElementById('emptyState');
+
+        if (!works || works.length === 0) {
+          grid.innerHTML = '';
+          empty.style.display = 'block';
+          document.getElementById('emptyMsg').textContent = keyword ? '未找到匹配的作品' : '暂无公开作品';
+          return;
+        }
+        empty.style.display = 'none';
+
+        grid.innerHTML = works.map(w => `
+          <a href="/work-detail.html?id=${w.workId}" class="card" style="text-decoration:none;color:inherit">
+            <img class="card-img" src="${w.content || ''}" alt="${w.title}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22260%22 height=%22200%22><rect fill=%22%23f5f5f5%22 width=%22260%22 height=%22200%22/><text x=%22130%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23ccc%22 font-size=%2216%22>无预览</text></svg>'">
+            <div class="card-body">
+              <div class="card-title">${w.title}</div>
+              ${w.description ? `<div class="card-desc">${w.description}</div>` : ''}
+              <div class="card-meta">${new Date(w.createdAt).toLocaleDateString()}</div>
+            </div>
+          </a>
+        `).join('');
+      } catch (err) {
+        document.getElementById('workGrid').innerHTML = `<div class="empty-state" style="display:block"><p>${err.message}</p></div>`;
+      }
+    }
+
+    function search() {
+      const keyword = document.getElementById('searchInput').value.trim();
+      loadWorks(keyword);
+    }
+
+    initCarousel();
+    loadWorks();
+  </script>
+</body>
+</html>

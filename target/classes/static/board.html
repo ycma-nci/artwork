@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>画板 - Artwork</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <nav class="nav" id="nav-placeholder"></nav>
+
+  <div class="container">
+    <div class="page-header">
+      <h1>画板</h1>
+    </div>
+
+    <div id="loginAlert" class="alert alert-error" style="display:none">请先<a href="/login.html" style="color:#1a73e8">登录</a>后再使用画板</div>
+
+    <div class="board-wrapper">
+      <div class="toolbar">
+        <!-- Painting Mode -->
+        <div class="toolbar-group">
+          <label>绘画模式</label>
+          <div class="mode-selector" id="modeSelector"></div>
+        </div>
+
+        <!-- Brush Tools -->
+        <div class="toolbar-group brushes">
+          <label>画笔工具</label>
+          <div class="brush-btns" id="brushBtns"></div>
+        </div>
+
+        <!-- Color Palette -->
+        <div class="toolbar-group">
+          <label>颜色</label>
+          <div class="color-palette" id="colorPalette"></div>
+          <div class="color-picker-wrap">
+            <input type="color" class="color-picker" id="colorPicker" value="#333333" onchange="setColor(this.value)">
+            <span class="picker-label">自定义</span>
+          </div>
+        </div>
+
+        <!-- Size -->
+        <div class="toolbar-group">
+          <label>粗细: <span id="sizeLabel">3</span>px</label>
+          <input type="range" class="size-slider" id="sizeSlider" min="1" max="50" value="3" oninput="setSize(this.value)">
+        </div>
+
+        <!-- Undo / Redo / Clear -->
+        <div class="toolbar-group">
+          <button class="tool-btn" onclick="undo()">↩ 撤销</button>
+          <button class="tool-btn" onclick="redo()">↪ 重做</button>
+          <button class="tool-btn" onclick="clearCanvas()">🗑 清空</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="canvas"></canvas>
+        <div class="board-actions">
+          <input type="text" id="workTitle" placeholder="请输入作品标题">
+          <input type="text" id="workDescription" placeholder="作品说明（可选）" style="flex:1;min-width:200px;padding:10px 14px;border:1px solid #ddd;border-radius:8px;font-size:14px;outline:none">
+          <label style="font-size:14px;display:flex;align-items:center;gap:6px;white-space:nowrap">
+            <input type="checkbox" id="isPrivate"> 仅自己可见
+          </label>
+          <button class="btn btn-primary" onclick="saveWork()">💾 保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for mode preview -->
+  <div class="modal-overlay" id="modeModal">
+    <div class="modal-box">
+      <h3 id="modalTitle">模式预览</h3>
+      <img class="modal-preview" id="modalPreview" src="" alt="模式样图">
+      <p class="modal-desc" id="modalDesc"></p>
+      <button class="btn btn-primary" onclick="closeModal()">确定</button>
+    </div>
+  </div>
+
+  <script src="/js/auth.js"></script>
+  <script src="/js/api.js"></script>
+  <script>
+    // =====================================================
+    // 画板配置
+    // =====================================================
+
+    // ---- 绘画模式定义 ----
+    const MODES = {
+      oil: {
+        id: 'oil',
+        label: '油画',
+        desc: '模拟油画厚涂效果，色彩浓郁，笔触明显，颜色混合自然。',
+        svg: svgPreviewOil()
+      },
+      sketch: {
+        id: 'sketch',
+        label: '素描',
+        desc: '模拟铅笔素描效果，灰度线条，适合打稿和明暗表现。',
+        svg: svgPreviewSketch()
+      },
+      ink: {
+        id: 'ink',
+        label: '水墨',
+        desc: '模拟毛笔水墨效果，墨色浓淡自然过渡，笔迹边缘略有晕染。',
+        svg: svgPreviewInk()
+      }
+    };
+
+    // ---- 画笔工具定义 ----
+    const BRUSHES = {
+      pencil: { id: 'pencil', label: '铅笔', icon: '✏', size: 2 },
+      pen:     { id: 'pen',     label: '钢笔', icon: '🖊', size: 3 },
+      watercolor: { id: 'watercolor', label: '水彩笔', icon: '🎨', size: 8 },
+      oilbrush: { id: 'oilbrush', label: '油画刷', icon: '🖌', size: 12 },
+      brush:   { id: 'brush',   label: '毛笔', icon: '🖍', size: 6 },
+      eraser:  { id: 'eraser',  label: '橡皮擦', icon: '🧹', size: 10 }
+    };
+
+    // ---- 常用颜色 (20色) ----
+    const COMMON_COLORS = [
+      '#1a1a1a', '#555555', '#999999', '#cccccc', '#ffffff',
+      '#d32f2f', '#f44336', '#ff5722', '#ff9800', '#ffc107',
+      '#ffeb3b', '#cddc39', '#4caf50', '#009688', '#00bcd4',
+      '#2196f3', '#3f51b5', '#673ab7', '#9c27b0', '#e91e63'
+    ];
+
+    // =====================================================
+    // 状态
+    // =====================================================
+    let currentMode = 'oil';
+    let currentBrush = 'pen';
+    let color = '#333333';
+    let size = 3;
+    let isDrawing = false;
+    let lastX = 0, lastY = 0;
+    let lastSpeed = 0;
+
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    let WIDTH, HEIGHT;
+
+    // History (undo/redo)
+    const maxHistory = 50;
+    const undoStack = [];
+    let redoStack = [];
+
+    // =====================================================
+    // 模式预览 SVG（内联生成）
+    // =====================================================
+    function svgPreviewOil() {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+        <rect width="120" height="60" fill="#f5f0e8"/>
+        <circle cx="30" cy="30" r="14" fill="#e74c3c" opacity="0.8"/>
+        <circle cx="50" cy="25" r="16" fill="#f1c40f" opacity="0.7"/>
+        <circle cx="70" cy="35" r="18" fill="#3498db" opacity="0.7"/>
+        <circle cx="90" cy="28" r="15" fill="#2ecc71" opacity="0.8"/>
+        <path d="M20 20 Q40 10 60 30 Q80 50 100 28" stroke="#8e44ad" stroke-width="6" fill="none" opacity="0.6" stroke-linecap="round"/>
+        <path d="M15 35 Q35 45 55 32 Q75 18 95 38" stroke="#e67e22" stroke-width="5" fill="none" opacity="0.6" stroke-linecap="round"/>
+      </svg>`;
+      return 'data:image/svg+xml,' + encodeURIComponent(svg);
+    }
+
+    function svgPreviewSketch() {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+        <rect width="120" height="60" fill="#fafafa"/>
+        <line x1="10" y1="52" x2="30" y2="10" stroke="#555" stroke-width="1" opacity="0.7"/>
+        <line x1="15" y1="54" x2="32" y2="8" stroke="#777" stroke-width="0.8" opacity="0.5"/>
+        <line x1="20" y1="50" x2="40" y2="14" stroke="#444" stroke-width="1.2" opacity="0.8"/>
+        <line x1="25" y1="48" x2="50" y2="12" stroke="#666" stroke-width="0.7" opacity="0.6"/>
+        <line x1="30" y1="52" x2="55" y2="8" stroke="#555" stroke-width="0.9" opacity="0.7"/>
+        <line x1="35" y1="50" x2="60" y2="10" stroke="#444" stroke-width="1.1" opacity="0.8"/>
+        <line x1="40" y1="46" x2="65" y2="14" stroke="#777" stroke-width="0.6" opacity="0.5"/>
+        <line x1="45" y1="52" x2="70" y2="6" stroke="#555" stroke-width="1" opacity="0.7"/>
+        <line x1="50" y1="48" x2="75" y2="12" stroke="#444" stroke-width="0.8" opacity="0.8"/>
+        <line x1="55" y1="50" x2="80" y2="10" stroke="#666" stroke-width="0.7" opacity="0.6"/>
+        <line x1="60" y1="52" x2="85" y2="8" stroke="#555" stroke-width="1.1" opacity="0.7"/>
+        <line x1="65" y1="48" x2="90" y2="14" stroke="#444" stroke-width="0.9" opacity="0.8"/>
+        <line x1="70" y1="50" x2="100" y2="10" stroke="#777" stroke-width="0.8" opacity="0.5"/>
+        <line x1="75" y1="52" x2="105" y2="12" stroke="#555" stroke-width="1" opacity="0.7"/>
+        <line x1="80" y1="46" x2="112" y2="14" stroke="#444" stroke-width="0.7" opacity="0.6"/>
+        <circle cx="60" cy="30" r="18" fill="none" stroke="#666" stroke-width="0.8" stroke-dasharray="2 2" opacity="0.5"/>
+        <circle cx="60" cy="30" r="10" fill="none" stroke="#555" stroke-width="0.6" opacity="0.4"/>
+      </svg>`;
+      return 'data:image/svg+xml,' + encodeURIComponent(svg);
+    }
+
+    function svgPreviewInk() {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+        <rect width="120" height="60" fill="#f5f0e8"/>
+        <ellipse cx="35" cy="30" rx="25" ry="8" fill="none" stroke="#222" stroke-width="8" opacity="0.6" stroke-linecap="round" transform="rotate(-15 35 30)"/>
+        <ellipse cx="60" cy="28" rx="28" ry="6" fill="none" stroke="#444" stroke-width="5" opacity="0.4" stroke-linecap="round" transform="rotate(-5 60 28)"/>
+        <ellipse cx="85" cy="32" rx="22" ry="7" fill="none" stroke="#111" stroke-width="10" opacity="0.45" stroke-linecap="round" transform="rotate(10 85 32)"/>
+        <path d="M20 18 Q50 8 80 22 Q100 30 105 20" stroke="#222" stroke-width="4" fill="none" opacity="0.5" stroke-linecap="round"/>
+        <path d="M15 40 Q45 50 75 38 Q95 28 110 42" stroke="#333" stroke-width="3" fill="none" opacity="0.35" stroke-linecap="round"/>
+        <circle cx="32" cy="22" r="3" fill="#222" opacity="0.3"/>
+        <circle cx="68" cy="36" r="4" fill="#222" opacity="0.2"/>
+      </svg>`;
+      return 'data:image/svg+xml,' + encodeURIComponent(svg);
+    }
+
+    // =====================================================
+    // 初始化 UI
+    // =====================================================
+    function initUI() {
+      initModes();
+      initBrushes();
+      initPalette();
+    }
+
+    function initModes() {
+      const container = document.getElementById('modeSelector');
+      container.innerHTML = '';
+      Object.values(MODES).forEach(m => {
+        const div = document.createElement('div');
+        div.className = 'mode-card' + (m.id === currentMode ? ' active' : '');
+        div.dataset.mode = m.id;
+        div.innerHTML = `<img class="mode-preview" src="${m.svg}" alt="${m.label}"><div class="mode-label">${m.label}</div>`;
+        div.addEventListener('click', () => {
+          setMode(m.id);
+          showModePreview(m.id);
+        });
+        container.appendChild(div);
+      });
+    }
+
+    function initBrushes() {
+      const container = document.getElementById('brushBtns');
+      container.innerHTML = '';
+      Object.values(BRUSHES).forEach(b => {
+        const btn = document.createElement('button');
+        btn.className = 'brush-btn' + (b.id === currentBrush ? ' active' : '');
+        btn.dataset.brush = b.id;
+        btn.innerHTML = `<span class="brush-icon">${b.icon}</span><span class="brush-label">${b.label}</span>`;
+        btn.addEventListener('click', () => setBrush(b.id));
+        container.appendChild(btn);
+      });
+    }
+
+    function initPalette() {
+      const container = document.getElementById('colorPalette');
+      container.innerHTML = '';
+      COMMON_COLORS.forEach(c => {
+        const swatch = document.createElement('span');
+        swatch.className = 'color-swatch' + (c === color ? ' active' : '');
+        swatch.style.background = c;
+        if (c === '#ffffff') swatch.style.border = '2px solid #ddd';
+        swatch.dataset.color = c;
+        swatch.addEventListener('click', () => setColor(c));
+        container.appendChild(swatch);
+      });
+    }
+
+    // =====================================================
+    // 模式切换 & 预览弹窗
+    // =====================================================
+    function setMode(modeId) {
+      currentMode = modeId;
+      document.querySelectorAll('.mode-card').forEach(el => {
+        el.classList.toggle('active', el.dataset.mode === modeId);
+      });
+    }
+
+    function showModePreview(modeId) {
+      const mode = MODES[modeId];
+      document.getElementById('modalTitle').textContent = mode.label + '模式';
+      document.getElementById('modalPreview').src = mode.svg;
+      document.getElementById('modalDesc').textContent = mode.desc;
+      document.getElementById('modeModal').classList.add('show');
+    }
+
+    function closeModal() {
+      document.getElementById('modeModal').classList.remove('show');
+    }
+    document.getElementById('modeModal').addEventListener('click', e => {
+      if (e.target === e.currentTarget) closeModal();
+    });
+
+    // =====================================================
+    // 画笔 / 颜色 / 粗细
+    // =====================================================
+    function setBrush(brushId) {
+      currentBrush = brushId;
+      document.querySelectorAll('.brush-btn').forEach(el => {
+        el.classList.toggle('active', el.dataset.brush === brushId);
+      });
+      if (brushId === 'eraser') {
+        document.getElementById('sizeSlider').value = BRUSHES.eraser.size;
+        setSize(BRUSHES.eraser.size);
+      } else {
+        const b = BRUSHES[brushId];
+        document.getElementById('sizeSlider').value = b.size;
+        setSize(b.size);
+      }
+      updateCursor();
+    }
+
+    function setColor(val) {
+      color = val;
+      document.getElementById('colorPicker').value = val;
+      document.querySelectorAll('.color-swatch').forEach(el => {
+        el.classList.toggle('active', el.dataset.color === val);
+      });
+    }
+
+    function setSize(val) {
+      size = parseInt(val);
+      document.getElementById('sizeLabel').textContent = size;
+    }
+
+    // =====================================================
+    // 画布光标（canvas 动态生成）
+    // =====================================================
+    function createCursorImg(drawFn, hotX, hotY) {
+      const c = document.createElement('canvas');
+      c.width = 28;
+      c.height = 28;
+      const cx = c.getContext('2d');
+      drawFn(cx, 14, 14);
+      const url = c.toDataURL('image/png');
+      return `url('${url}') ${hotX} ${hotY}, crosshair`;
+    }
+
+    function drawPenCursor(cx, x, y) {
+      cx.strokeStyle = '#333';
+      cx.fillStyle = '#333';
+      cx.lineWidth = 1.5;
+      cx.beginPath(); cx.moveTo(x+1, y+11); cx.lineTo(x+9, y+3); cx.lineTo(x+11, y+5); cx.lineTo(x+3, y+13); cx.closePath(); cx.fill();
+      cx.fillStyle = '#fff'; cx.beginPath(); cx.moveTo(x+2, y+11); cx.lineTo(x+5, y+8); cx.lineTo(x+7, y+10); cx.lineTo(x+4, y+13); cx.closePath(); cx.fill();
+    }
+    function drawPencilCursor(cx, x, y) {
+      cx.strokeStyle = '#555'; cx.lineWidth = 2; cx.lineCap = 'round';
+      cx.beginPath(); cx.moveTo(x, y+12); cx.lineTo(x, y-8); cx.stroke();
+      cx.fillStyle = '#555'; cx.beginPath(); cx.arc(x, y-8, 2.5, 0, Math.PI*2); cx.fill();
+    }
+    function drawWatercolorCursor(cx, x, y) {
+      cx.strokeStyle = '#333'; cx.lineWidth = 1.5;
+      cx.beginPath(); cx.ellipse(x, y, 8, 6, 0, 0, Math.PI*2); cx.stroke();
+      cx.globalAlpha = 0.3; cx.beginPath(); cx.ellipse(x, y, 5, 3.5, 0, 0, Math.PI*2); cx.stroke();
+    }
+    function drawOilbrushCursor(cx, x, y) {
+      cx.fillStyle = '#333';
+      roundRect(cx, x-6, y-10, 12, 18, 3); cx.fill();
+      cx.fillStyle = '#666';
+      roundRect(cx, x-4, y+6, 8, 5, 2); cx.fill();
+    }
+    function drawBrushCursor(cx, x, y) {
+      cx.fillStyle = '#333';
+      cx.beginPath(); cx.moveTo(x-6, y-10); cx.lineTo(x+4, y); cx.lineTo(x+2, y+2); cx.lineTo(x+6, y+6); cx.lineTo(x+4, y+8); cx.lineTo(x, y+4); cx.lineTo(x-2, y+6); cx.lineTo(x-12, y-4); cx.closePath(); cx.fill();
+    }
+    function drawEraserCursor(cx, x, y) {
+      cx.fillStyle = '#fff'; cx.strokeStyle = '#333'; cx.lineWidth = 1.5;
+      roundRect(cx, x-9, y-9, 18, 18, 3); cx.fill(); cx.stroke();
+      cx.strokeStyle = '#333'; cx.lineWidth = 1;
+      cx.beginPath(); cx.moveTo(x-5, y); cx.lineTo(x+5, y); cx.stroke();
+    }
+
+    const CURSOR_DRAW = {
+      pencil:    { draw: drawPencilCursor,    hotX: 14, hotY: 5 },
+      pen:       { draw: drawPenCursor,       hotX: 6, hotY: 10 },
+      watercolor:{ draw: drawWatercolorCursor, hotX: 14, hotY: 14 },
+      oilbrush:  { draw: drawOilbrushCursor,  hotX: 14, hotY: 6 },
+      brush:     { draw: drawBrushCursor,     hotX: 5, hotY: 6 },
+      eraser:    { draw: drawEraserCursor,    hotX: 14, hotY: 14 }
+    };
+
+    function updateCursor() {
+      const cDef = CURSOR_DRAW[currentBrush];
+      if (cDef) {
+        canvas.style.cursor = createCursorImg(cDef.draw, cDef.hotX, cDef.hotY);
+      } else {
+        canvas.style.cursor = 'crosshair';
+      }
+    }
+
+    // =====================================================
+    // Canvas 设置
+    // =====================================================
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      WIDTH = Math.floor(rect.width - 32);
+      HEIGHT = Math.floor(Math.min(WIDTH * 0.65, 700));
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+      redrawAll();
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    function getPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+      return { x, y };
+    }
+
+    // =====================================================
+    // 绘制引擎（根据模式 + 画笔渲染）
+    // =====================================================
+    function startDraw(e) {
+      e.preventDefault();
+      isDrawing = true;
+      const pos = getPos(e);
+      lastX = pos.x;
+      lastY = pos.y;
+      lastSpeed = 0;
+      if (currentBrush !== 'eraser') {
+        ctx.beginPath();
+        ctx.moveTo(lastX, lastY);
+      }
+    }
+
+    function draw(e) {
+      e.preventDefault();
+      if (!isDrawing) return;
+      const pos = getPos(e);
+      const dx = pos.x - lastX;
+      const dy = pos.y - lastY;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const speed = dist || 0.1;
+      lastSpeed = speed;
+
+      if (currentBrush === 'eraser') {
+        drawEraser(pos);
+      } else {
+        drawStroke(pos, speed);
+      }
+      lastX = pos.x;
+      lastY = pos.y;
+    }
+
+    function endDraw(e) {
+      e.preventDefault();
+      if (!isDrawing) return;
+      isDrawing = false;
+      ctx.closePath();
+      saveState();
+    }
+
+    // ---- 橡皮擦 ----
+    function drawEraser(pos) {
+      ctx.clearRect(pos.x - size / 2, pos.y - size / 2, size * 1.8, size * 1.8);
+    }
+
+    // ---- 核心绘制函数 ----
+    function drawStroke(pos, speed) {
+      const brush = currentBrush;
+      const mode = currentMode;
+      const baseWidth = size;
+
+      // 计算实际宽度（毛笔速度影响）
+      let w = baseWidth;
+      if (brush === 'brush') {
+        w = Math.max(1, baseWidth * (0.4 + 0.6 * Math.min(1, speed / 8)));
+      } else if (brush === 'pencil') {
+        w = Math.max(0.5, baseWidth * (0.6 + 0.4 * Math.min(1, speed / 6)));
+      } else if (brush === 'watercolor') {
+        w = baseWidth * (0.8 + 0.4 * Math.random());
+      }
+
+      // 渲染颜色（模式影响）
+      let strokeColor = color;
+      let alpha = 1;
+      if (mode === 'sketch') {
+        const gray = Math.round(lerp(0, 180, Math.random() * 0.3 + 0.1));
+        strokeColor = `rgb(${gray},${gray},${gray})`;
+        alpha = 0.5 + 0.5 * Math.min(1, speed / 5);
+      } else if (mode === 'ink') {
+        const dark = Math.round(lerp(20, 120, Math.random() * 0.4));
+        strokeColor = `rgb(${dark},${dark},${dark})`;
+        alpha = 0.3 + 0.7 * Math.max(0.1, 1 - speed / 12);
+      }
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (brush === 'watercolor') {
+        // 水彩：半透明叠加，柔和边缘
+        const steps = 3;
+        for (let i = 0; i < steps; i++) {
+          const offset = (i - steps / 2) * w * 0.15;
+          ctx.globalAlpha = 0.15 + 0.1 * Math.random();
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = w * (0.6 + 0.4 * Math.random());
+          ctx.beginPath();
+          ctx.moveTo(lastX + offset + (Math.random() - 0.5) * 2, lastY + (Math.random() - 0.5) * 2);
+          const cx = (lastX + pos.x) / 2 + (Math.random() - 0.5) * 4;
+          const cy = (lastY + pos.y) / 2 + (Math.random() - 0.5) * 4;
+          ctx.quadraticCurveTo(cx, cy, pos.x + offset + (Math.random() - 0.5) * 2, pos.y + (Math.random() - 0.5) * 2);
+          ctx.stroke();
+        }
+      } else if (brush === 'oilbrush') {
+        // 油画刷：多条平行线产生纹理
+        const lines = 5;
+        const spread = w * 0.5;
+        for (let i = 0; i < lines; i++) {
+          const offset = (i / (lines - 1) - 0.5) * spread;
+          ctx.globalAlpha = 0.6 + 0.4 * Math.random();
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = w / lines * (0.7 + 0.6 * Math.random());
+          ctx.beginPath();
+          ctx.moveTo(lastX + offset + (Math.random() - 0.5) * 2, lastY + (Math.random() - 0.5) * 2);
+          ctx.lineTo(pos.x + offset + (Math.random() - 0.5) * 2, pos.y + (Math.random() - 0.5) * 2);
+          ctx.stroke();
+        }
+      } else if (brush === 'brush') {
+        // 毛笔：宽度随速度，单笔带透明度变化
+        ctx.globalAlpha = Math.max(0.3, Math.min(1, 1 - speed / 20));
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(lastX, lastY);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+      } else if (brush === 'pencil') {
+        // 铅笔：细线带轻微灰度抖动
+        ctx.globalAlpha = alpha * (0.7 + 0.3 * Math.random());
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(lastX, lastY);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+      } else {
+        // 钢笔 / 默认
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(lastX, lastY);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.arcTo(x + w, y, x + w, y + r, r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+      ctx.lineTo(x + r, y + h);
+      ctx.arcTo(x, y + h, x, y + h - r, r);
+      ctx.lineTo(x, y + r);
+      ctx.arcTo(x, y, x + r, y, r);
+    }
+
+    // =====================================================
+    // 撤销 / 重做
+    // =====================================================
+    function saveState() {
+      undoStack.push(canvas.toDataURL());
+      if (undoStack.length > maxHistory) undoStack.shift();
+      redoStack = [];
+    }
+
+    function undo() {
+      if (undoStack.length === 0) return;
+      redoStack.push(canvas.toDataURL());
+      const prev = undoStack.pop();
+      const img = new Image();
+      img.onload = () => { ctx.clearRect(0, 0, WIDTH, HEIGHT); ctx.drawImage(img, 0, 0); };
+      img.src = prev;
+    }
+
+    function redo() {
+      if (redoStack.length === 0) return;
+      undoStack.push(canvas.toDataURL());
+      const next = redoStack.pop();
+      const img = new Image();
+      img.onload = () => { ctx.clearRect(0, 0, WIDTH, HEIGHT); ctx.drawImage(img, 0, 0); };
+      img.src = next;
+    }
+
+    function redrawAll() {
+      if (undoStack.length > 0) {
+        const img = new Image();
+        img.onload = () => { ctx.clearRect(0, 0, WIDTH, HEIGHT); ctx.drawImage(img, 0, 0); };
+        img.src = undoStack[undoStack.length - 1];
+      }
+    }
+
+    function clearCanvas() {
+      if (!confirm('确认清空画布？')) return;
+      ctx.clearRect(0, 0, WIDTH, HEIGHT);
+      undoStack.length = 0;
+      redoStack.length = 0;
+      saveState();
+    }
+
+    // =====================================================
+    // 保存
+    // =====================================================
+    async function saveWork() {
+      const title = document.getElementById('workTitle').value.trim();
+      if (!title) { alert('请输入作品标题'); return; }
+      if (!isLoggedIn()) { alert('请先登录'); return; }
+      const description = document.getElementById('workDescription').value.trim();
+      const content = canvas.toDataURL('image/png');
+      const isPrivate = document.getElementById('isPrivate').checked;
+      const publishScope = isPrivate ? 'private' : 'public';
+      try {
+        const res = await api.saveWork(title, description, content, publishScope);
+        alert('保存成功！作品ID: ' + res.data);
+        document.getElementById('workTitle').value = '';
+        document.getElementById('workDescription').value = '';
+      } catch (err) {
+        alert('保存失败: ' + err.message);
+      }
+    }
+
+    // =====================================================
+    // 事件绑定
+    // =====================================================
+    canvas.addEventListener('mousedown', startDraw);
+    canvas.addEventListener('mousemove', draw);
+    canvas.addEventListener('mouseup', endDraw);
+    canvas.addEventListener('mouseleave', endDraw);
+    canvas.addEventListener('touchstart', (e) => startDraw(e.touches[0]), { passive: false });
+    canvas.addEventListener('touchmove', (e) => draw(e.touches[0]), { passive: false });
+    canvas.addEventListener('touchend', endDraw, { passive: false });
+
+    // =====================================================
+    // 启动
+    // =====================================================
+    if (!isLoggedIn()) {
+      document.getElementById('loginAlert').style.display = 'block';
+    }
+    initUI();
+    resizeCanvas();
+    updateCursor();
+    saveState();
+  </script>
+</body>
+</html>
